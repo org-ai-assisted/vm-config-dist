@@ -145,9 +145,9 @@ fi
 ## remount-secure mounts /var/cache noexec at levels 2 and 3, which would block
 ## executing VBoxLinuxAdditions.run and install.sh from the extraction directory
 ## (vbox-guest-installer also runs at runtime on a real VirtualBox guest, where
-## remount-secure is active). /var itself keeps exec (Debian stores executable
-## dpkg maintainer scripts under /var/lib/dpkg/info), so /var/lib/vm-config-dist
-## stays runnable.
+## remount-secure is active). /var itself cannot be noexec (executable package
+## maintainer scripts run from under /var), so /var/lib/vm-config-dist stays
+## runnable.
 vbox_ga_extracted_iso_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-iso"
 vbox_ga_extracted_makeself_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-makeself"
 
