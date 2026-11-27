@@ -9,6 +9,7 @@ set -o errtrace
 set -o pipefail
 shopt -s inherit_errexit
 shopt -s shift_verbose
+export LC_ALL=C
 
 source /usr/libexec/helper-scripts/as_root.sh
 
@@ -55,8 +56,18 @@ main() {
     kvm)
       cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
       ## Try virtiofs first, it works much better and is now recommended.
-      if ! virtiofs_error="$(mount -t virtiofs shared /mnt/shared 2>&1)" \
-        && ! ninep_error="$(mount -t 9p -o trans=virtio shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
+      if virtiofs_error="$(mount -t virtiofs shared /mnt/shared 2>&1)" \
+        || ninep_error="$(mount -t 9p -o trans=virtio shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
+        ## accessmode='mapped' presents the host dir's ownership/mode on the
+        ## MOUNTED root, which masks the pre-mount 'chown root:GROUP; chmod 770'
+        ## above -- so only the host-dir owner (one account) could reach
+        ## /mnt/shared. Re-apply the group on the mounted root so every
+        ## shared_folder_users member (user AND sysmaint) gets in; mapped mode
+        ## stores this in host xattrs. vbox gets the equivalent from its gid=/
+        ## umask= mount options. setgid so new entries inherit the group.
+        chown "root:${shared_folder_group}" /mnt/shared || true
+        chmod 2770 /mnt/shared || true
+      else
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: virtiofs: ${virtiofs_error}"
         printf '%s\n' "INFO: 9p: ${ninep_error}"
