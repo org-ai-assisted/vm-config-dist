@@ -17,7 +17,7 @@ shared_folder_users=( 'user' 'sysmaint' )
 
 main() {
   local virt_type shared_folder_group account_name target_group_id
-  local virtiofs_error ninep_error
+  local virtiofs_error ninep_error mounted_transport
 
   virt_type="${1:-}"
   case "${virt_type}" in
@@ -55,28 +55,61 @@ main() {
   case "${virt_type}" in
     kvm)
       cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
+      ## nosuid,nodev,noexec: a file-transfer share needs no setuid/setgid, no
+      ## device nodes, and no execution. Without these a setuid/setgid binary
+      ## dropped in the share by one kvmsf member (or a compromised guest --
+      ## mapped 9p stores the guest mode bits in host xattrs) would escalate when
+      ## another member runs it (user<->sysmaint). Blocks that cross-account path.
       ## Try virtiofs first, it works much better and is now recommended.
-      if virtiofs_error="$(mount -t virtiofs shared /mnt/shared 2>&1)" \
-        || ninep_error="$(mount -t 9p -o trans=virtio shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
-        ## accessmode='mapped' presents the host dir's ownership/mode on the
-        ## MOUNTED root, which masks the pre-mount 'chown root:GROUP; chmod 770'
-        ## above -- so only the host-dir owner (one account) could reach
-        ## /mnt/shared. Re-apply the group on the mounted root so every
-        ## shared_folder_users member (user AND sysmaint) gets in; mapped mode
-        ## stores this in host xattrs. vbox gets the equivalent from its gid=/
-        ## umask= mount options. setgid so new entries inherit the group.
-        chown "root:${shared_folder_group}" /mnt/shared || true
-        chmod 2770 /mnt/shared || true
+      if virtiofs_error="$(mount -t virtiofs -o nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
+        mounted_transport='virtiofs'
+      elif ninep_error="$(mount -t 9p -o trans=virtio,nosuid,nodev,noexec shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
+        mounted_transport='9p'
       else
-        printf '%s\n' "${mount_failed_msg}"
-        printf '%s\n' "INFO: virtiofs: ${virtiofs_error}"
-        printf '%s\n' "INFO: 9p: ${ninep_error}"
+        mounted_transport=''
       fi
+      case "${mounted_transport}" in
+        9p)
+          ## accessmode='mapped' presents the host dir's ownership/mode on the
+          ## MOUNTED root, which masks the pre-mount 'chown root:GROUP; chmod 770'
+          ## above -- so only the host-dir owner (one account) could reach
+          ## /mnt/shared. Re-apply the group on the mounted root so every
+          ## shared_folder_users member (user AND sysmaint) gets in; mapped mode
+          ## stores this in host xattrs, leaving the host dir perms untouched.
+          ## setgid: new entries inherit the group. sticky: neither member can
+          ## unlink or replace the other's files (the user<->sysmaint trust
+          ## boundary). vbox gets the group from its gid=/umask= mount options.
+          ## Group ACCESS only, not group-WRITE parity with vbox (umask=0007 ->
+          ## 0660): under 9p mapped a new file gets the guest process umask
+          ## (0644, group-READABLE) and neither a host-side fmode=/dmode= attach
+          ## nor a guest default ACL changes that -- fmode sets the host backing
+          ## mode (not the guest-visible mode) and 9p mapped returns ENOTSUP for
+          ## setfacl (both verified empirically on a real boot). So a member can
+          ## READ another member's files but cannot APPEND to them; this is the
+          ## known kvm-vs-vbox difference, not a bug to paper over.
+          chown "root:${shared_folder_group}" /mnt/shared || true
+          chmod 3770 /mnt/shared || true
+          ;;
+        virtiofs)
+          ## virtiofs honours host ownership directly: a guest chown/chmod here
+          ## would mutate the HOST dir (passthrough) or fail (unprivileged
+          ## virtiofsd) WITHOUT granting group access, so no fixup. virtiofs
+          ## multi-account access needs host-side posix-acl (a separate opt-in).
+          true
+          ;;
+        *)
+          printf '%s\n' "${mount_failed_msg}"
+          printf '%s\n' "INFO: virtiofs: ${virtiofs_error}"
+          printf '%s\n' "INFO: 9p: ${ninep_error}"
+          ;;
+      esac
       ;;
     vbox)
       cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
       target_group_id="$(accountctl vboxsf get-entry group gid)"
-      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007 shared /mnt/shared 2>&1)"; then
+      ## nosuid,nodev,noexec: see the kvm branch -- a transfer share needs none
+      ## of them; blocks a cross-account setuid/setgid escalation via the share.
+      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: vboxsf: ${vboxsf_error}"
       fi
