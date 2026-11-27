@@ -141,19 +141,29 @@ else
    exit 0
 fi
 
-safe-rm -r -f -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-iso
-safe-rm -r -f -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself
+## Extract and RUN the Guest Additions installer from /var/lib, never /var/cache.
+## remount-secure mounts /var/cache noexec at levels 2 and 3, which would block
+## executing VBoxLinuxAdditions.run and install.sh from the extraction directory
+## (vbox-guest-installer also runs at runtime on a real VirtualBox guest, where
+## remount-secure is active). /var itself keeps exec (Debian stores executable
+## dpkg maintainer scripts under /var/lib/dpkg/info), so /var/lib/vm-config-dist
+## stays runnable.
+vbox_ga_extracted_iso_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-iso"
+vbox_ga_extracted_makeself_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-makeself"
 
-mkdir -p -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-iso
+safe-rm -r -f -- "${vbox_ga_extracted_iso_dir}"
+safe-rm -r -f -- "${vbox_ga_extracted_makeself_dir}"
 
-pushd -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-iso >/dev/null
+mkdir -p -- "${vbox_ga_extracted_iso_dir}"
 
-printf '%s\n' "$0 INFO: Extracting file '/usr/share/virtualbox/VBoxGuestAdditions.iso' (from package 'virtualbox-guest-additions-iso') to folder '/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso' now..."
-7z x -o/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso /usr/share/virtualbox/VBoxGuestAdditions.iso >/dev/null
+pushd -- "${vbox_ga_extracted_iso_dir}" >/dev/null
+
+printf '%s\n' "$0 INFO: Extracting file '/usr/share/virtualbox/VBoxGuestAdditions.iso' (from package 'virtualbox-guest-additions-iso') to folder '${vbox_ga_extracted_iso_dir}' now..."
+7z x -o"${vbox_ga_extracted_iso_dir}" /usr/share/virtualbox/VBoxGuestAdditions.iso >/dev/null
 
 chmod +x -- VBoxLinuxAdditions.run
 
-printf '%s\n' "$0 INFO: Running '/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso/VBoxLinuxAdditions.run --check' now..."
+printf '%s\n' "$0 INFO: Running '${vbox_ga_extracted_iso_dir}/VBoxLinuxAdditions.run --check' now..."
 ./VBoxLinuxAdditions.run --check >/dev/null
 
 ## Could run VBoxLinuxAdditions.run directly but extracting it allows easier debugging in case of failure.
@@ -161,19 +171,19 @@ printf '%s\n' "$0 INFO: Running '/var/cache/vm-config-dist/vbox-guest-additions-
 
 ## Add new line because './VBoxLinuxAdditions.run --check' did not.
 printf '%s\n' ""
-printf '%s\n' "$0 INFO: Extracting file '/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso/VBoxLinuxAdditions.run' to folder '/var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself' now..."
-./VBoxLinuxAdditions.run --noexec --keep --target /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself
+printf '%s\n' "$0 INFO: Extracting file '${vbox_ga_extracted_iso_dir}/VBoxLinuxAdditions.run' to folder '${vbox_ga_extracted_makeself_dir}' now..."
+./VBoxLinuxAdditions.run --noexec --keep --target "${vbox_ga_extracted_makeself_dir}"
 
 popd >/dev/null
 
-pushd -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself >/dev/null
+pushd -- "${vbox_ga_extracted_makeself_dir}" >/dev/null
 
 installer_exit_code=0
 
-printf '%s\n' "$0 INFO: Running '/var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself/install.sh force force' now..."
+printf '%s\n' "$0 INFO: Running '${vbox_ga_extracted_makeself_dir}/install.sh force force' now..."
 ./install.sh force force || { installer_exit_code=$? ; true; };
 
-printf '%s\n' "$0 INFO: /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself/install.sh exited with exit code '${installer_exit_code}'."
+printf '%s\n' "$0 INFO: ${vbox_ga_extracted_makeself_dir}/install.sh exited with exit code '${installer_exit_code}'."
 
 ## /etc/xdg/autostart/vboxclient.desktop is shipped by the VirtualBox Guest
 ## Additions installer and competes with our own
