@@ -44,10 +44,16 @@ main() {
     fi
   done
 
-  ## Create shared folder.
-  # shellcheck disable=SC2174
-  mkdir --parents /mnt/shared --mode 770 || exit 1
-  chown "root:${shared_folder_group}" /mnt/shared || exit 1
+  ## Bare mountpoint: root-owned and NOT group-writable, so when nothing is
+  ## mounted a member cannot drop a setuid binary here (the root fs is suid/exec)
+  ## -- group access is applied to the MOUNTED share only. Skip when already
+  ## mounted so a re-run never chowns/chmods a live mount (which, on virtiofs
+  ## passthrough, would mutate the exported HOST directory).
+  if ! mountpoint --quiet /mnt/shared; then
+    # shellcheck disable=SC2174
+    mkdir --parents /mnt/shared --mode 0755 || exit 1
+    chown root:root /mnt/shared || exit 1
+  fi
 
   mount_failed_msg="INFO: could not mount /mnt/shared; leaving it unmounted. Probably no share named 'shared' is configured on the host."
 
@@ -55,15 +61,19 @@ main() {
   case "${virt_type}" in
     kvm)
       cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
-      ## nosuid,nodev,noexec: a file-transfer share needs no setuid/setgid, no
-      ## device nodes, and no execution. Without these a setuid/setgid binary
-      ## dropped in the share by one kvmsf member (or a compromised guest --
-      ## mapped 9p stores the guest mode bits in host xattrs) would escalate when
-      ## another member runs it (user<->sysmaint). Blocks that cross-account path.
+      ## nosuid,nodev,noexec,nosymfollow: a file-transfer share needs no
+      ## setuid/setgid, no device nodes, no execution, and no symlink following.
+      ## Without the first three a setuid/setgid binary dropped by one kvmsf
+      ## member (or a compromised guest -- mapped 9p stores the guest mode bits
+      ## in host xattrs) escalates when another member runs it. nosymfollow stops
+      ## a member planting a symlink the other follows off the share: the 3770
+      ## dir is group- but NOT world-writable, so fs.protected_symlinks (which
+      ## needs sticky AND world-writable) does not cover it. All block the
+      ## user<->sysmaint cross-account path.
       ## Try virtiofs first, it works much better and is now recommended.
-      if virtiofs_error="$(mount -t virtiofs -o nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
+      if virtiofs_error="$(mount -t virtiofs -o nosuid,nodev,noexec,nosymfollow shared /mnt/shared 2>&1)"; then
         mounted_transport='virtiofs'
-      elif ninep_error="$(mount -t 9p -o trans=virtio,nosuid,nodev,noexec shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
+      elif ninep_error="$(mount -t 9p -o trans=virtio,nosuid,nodev,noexec,nosymfollow shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
         mounted_transport='9p'
       else
         mounted_transport=''
@@ -71,30 +81,32 @@ main() {
       case "${mounted_transport}" in
         9p)
           ## accessmode='mapped' presents the host dir's ownership/mode on the
-          ## MOUNTED root, which masks the pre-mount 'chown root:GROUP; chmod 770'
-          ## above -- so only the host-dir owner (one account) could reach
-          ## /mnt/shared. Re-apply the group on the mounted root so every
-          ## shared_folder_users member (user AND sysmaint) gets in; mapped mode
-          ## stores this in host xattrs, leaving the host dir perms untouched.
-          ## setgid: new entries inherit the group. sticky: neither member can
-          ## unlink or replace the other's files (the user<->sysmaint trust
-          ## boundary). vbox gets the group from its gid=/umask= mount options.
-          ## Group ACCESS only, not group-WRITE parity with vbox (umask=0007 ->
-          ## 0660): under 9p mapped a new file gets the guest process umask
-          ## (0644, group-READABLE) and neither a host-side fmode=/dmode= attach
-          ## nor a guest default ACL changes that -- fmode sets the host backing
-          ## mode (not the guest-visible mode) and 9p mapped returns ENOTSUP for
-          ## setfacl (both verified empirically on a real boot). So a member can
-          ## READ another member's files but cannot APPEND to them; this is the
-          ## known kvm-vs-vbox difference, not a bug to paper over.
+          ## MOUNTED root, masking the host-side perms -- so only the host-dir
+          ## owner (one account) could reach /mnt/shared. Re-apply the group on
+          ## the mounted root so every shared_folder_users member (user AND
+          ## sysmaint) gets in; mapped mode stores this in host xattrs, leaving
+          ## the host dir perms untouched. setgid: new entries inherit the group.
+          ## sticky: neither member can unlink/replace another's TOP-LEVEL files
+          ## (POSIX does not inherit sticky into member-made subdirs -- an
+          ## inherent shared-group-dir limit, not fixable without ACLs). vbox gets
+          ## the group from its gid=/umask= options. Group ACCESS only, not
+          ## group-WRITE parity with vbox (umask=0007 -> 0660): under 9p mapped a
+          ## new file gets the guest umask (0644, group-READABLE) and neither a
+          ## host-side fmode=/dmode= attach nor a guest default ACL changes the
+          ## guest-visible mode (fmode sets only the host backing mode; 9p mapped
+          ## returns ENOTSUP for setfacl -- both verified on a real boot). So a
+          ## member READs another's files but cannot APPEND; known kvm-vs-vbox
+          ## difference, not a bug to paper over.
           chown "root:${shared_folder_group}" /mnt/shared || true
           chmod 3770 /mnt/shared || true
           ;;
         virtiofs)
-          ## virtiofs honours host ownership directly: a guest chown/chmod here
-          ## would mutate the HOST dir (passthrough) or fail (unprivileged
-          ## virtiofsd) WITHOUT granting group access, so no fixup. virtiofs
-          ## multi-account access needs host-side posix-acl (a separate opt-in).
+          ## No guest-side fixup on virtiofs: it is PASSTHROUGH, so the mounted
+          ## root reflects the HOST dir's real ownership/mode directly. The HOST
+          ## is responsible for making its export group-accessible (libvirt-dist
+          ## ships /mnt/shared root:kvmsf 3770); a guest chown/chmod here would
+          ## MUTATE the exported host dir (privileged virtiofsd) or fail
+          ## (unprivileged), neither of which is the guest's to do.
           true
           ;;
         *)
@@ -107,9 +119,10 @@ main() {
     vbox)
       cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
       target_group_id="$(accountctl vboxsf get-entry group gid)"
-      ## nosuid,nodev,noexec: see the kvm branch -- a transfer share needs none
-      ## of them; blocks a cross-account setuid/setgid escalation via the share.
-      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
+      ## nosuid,nodev,noexec,nosymfollow: see the kvm branch -- a transfer share
+      ## needs none of them; blocks cross-account setuid/setgid escalation and
+      ## symlink-planting via the share.
+      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec,nosymfollow shared /mnt/shared 2>&1)"; then
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: vboxsf: ${vboxsf_error}"
       fi
