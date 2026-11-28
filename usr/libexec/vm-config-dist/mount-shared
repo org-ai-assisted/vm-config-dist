@@ -17,7 +17,7 @@ shared_folder_users=( 'user' 'sysmaint' )
 
 main() {
   local virt_type shared_folder_group account_name target_group_id
-  local virtiofs_error ninep_error mounted_transport
+  local virtiofs_error ninep_error mounted_transport bind_error
 
   virt_type="${1:-}"
   case "${virt_type}" in
@@ -133,13 +133,31 @@ main() {
       target_group_id="$(accountctl vboxsf get-entry group gid)"
       ## nosuid,nodev,noexec: see the kvm branch -- a transfer share needs none
       ## of them; blocks cross-account setuid/setgid escalation via the share.
-      ## nosymfollow is deliberately NOT passed here (unlike the 9p/virtiofs
-      ## branch): mount.vboxsf rejects unknown mount options (its option table
-      ## omits nosymfollow), which would leave the share UNMOUNTED. vboxsf
-      ## resolves symlinks host-side, a different model from the kernel 9p path.
+      ## nosymfollow cannot be passed to mount.vboxsf: its option table omits it
+      ## and vboxsf rejects unknown options, so passing it would leave the share
+      ## UNMOUNTED. But the share still needs symlink-follow protection, matching
+      ## the 9p/virtiofs branch: vboxsf presents a host-side symlink to the guest
+      ## as a real symlink inode (it does NOT resolve it host-side), and the guest
+      ## follows it into the guest namespace -- verified on a booted guest, cat of
+      ## a host symlink returned the guest target. SharedFoldersEnableSymlinksCreate
+      ## gates only guest CREATION of symlinks, not FOLLOWING of host ones, so the
+      ## gap is present at the VirtualBox default. It is re-applied below at the VFS
+      ## layer, which mount.vboxsf itself cannot express.
       if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: vboxsf: ${vboxsf_error}"
+      else
+        ## Re-apply nosymfollow by stacking a bind mount of /mnt/shared onto
+        ## itself that carries the flag. Path resolution traverses the TOP mount,
+        ## so it must carry the full restrictive set, and remount,bind drops any
+        ## per-mount flag not restated -- hence all four are listed. Best-effort:
+        ## a failure leaves the share mounted but unhardened (file transfer must
+        ## keep working) rather than unmounted, and is reported loudly.
+        if ! bind_error="$(mount --bind /mnt/shared /mnt/shared 2>&1)" \
+          || ! bind_error="$(mount -o remount,bind,nosuid,nodev,noexec,nosymfollow /mnt/shared 2>&1)"; then
+          printf '%s\n' "WARNING: could not re-apply nosymfollow to /mnt/shared; symlink-follow protection is NOT active."
+          printf '%s\n' "INFO: bind: ${bind_error}"
+        fi
       fi
       ;;
   esac
