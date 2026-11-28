@@ -17,7 +17,7 @@ shared_folder_users=( 'user' 'sysmaint' )
 
 main() {
   local virt_type shared_folder_group account_name target_group_id
-  local virtiofs_error ninep_error mounted_transport bind_error
+  local virtiofs_error ninep_error mounted_transport remount_error
 
   virt_type="${1:-}"
   case "${virt_type}" in
@@ -147,16 +147,21 @@ main() {
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: vboxsf: ${vboxsf_error}"
       else
-        ## Re-apply nosymfollow by stacking a bind mount of /mnt/shared onto
-        ## itself that carries the flag. Path resolution traverses the TOP mount,
-        ## so it must carry the full restrictive set, and remount,bind drops any
-        ## per-mount flag not restated -- hence all four are listed. Best-effort:
-        ## a failure leaves the share mounted but unhardened (file transfer must
-        ## keep working) rather than unmounted, and is reported loudly.
-        if ! bind_error="$(mount --bind /mnt/shared /mnt/shared 2>&1)" \
-          || ! bind_error="$(mount -o remount,bind,nosuid,nodev,noexec,nosymfollow /mnt/shared 2>&1)"; then
+        ## Re-apply nosymfollow at the VFS layer, which mount.vboxsf cannot
+        ## express. remount,bind rewrites the EXISTING vboxsf mount's per-mount
+        ## flags: MS_BIND makes it a mountpoint-flags change that bypasses vboxsf's
+        ## superblock reconfigure, so vboxsf's option table is never consulted and
+        ## no second mount is stacked. A plain bind of /mnt/shared onto itself was
+        ## rejected: it leaves the flag on a removable TOP mount, so one umount
+        ## peels it and leaves the share mounted-but-followable, and binding into
+        ## this unit's MS_SHARED peer group multiplies mounts on re-run (both
+        ## verified on a booted guest). remount,bind resets any per-mount flag not
+        ## restated, so all four are listed. Best-effort: on failure the share
+        ## stays mounted but unhardened (file transfer must keep working) and the
+        ## failure is reported loudly.
+        if ! remount_error="$(mount -o remount,bind,nosuid,nodev,noexec,nosymfollow /mnt/shared 2>&1)"; then
           printf '%s\n' "WARNING: could not re-apply nosymfollow to /mnt/shared; symlink-follow protection is NOT active."
-          printf '%s\n' "INFO: bind: ${bind_error}"
+          printf '%s\n' "INFO: remount: ${remount_error}"
         fi
       fi
       ;;
