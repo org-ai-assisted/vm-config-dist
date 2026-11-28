@@ -53,6 +53,10 @@ main() {
     # shellcheck disable=SC2174
     mkdir --parents /mnt/shared --mode 0755 || exit 1
     chown root:root /mnt/shared || exit 1
+    ## mkdir --mode only applies at CREATION; enforce the mode explicitly so an
+    ## already-existing mountpoint (e.g. one left world-writable by a prior
+    ## failed mount) is corrected every run rather than left at its stale mode.
+    chmod 0755 /mnt/shared || exit 1
   fi
 
   mount_failed_msg="INFO: could not mount /mnt/shared; leaving it unmounted. Probably no share named 'shared' is configured on the host."
@@ -119,10 +123,13 @@ main() {
     vbox)
       cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
       target_group_id="$(accountctl vboxsf get-entry group gid)"
-      ## nosuid,nodev,noexec,nosymfollow: see the kvm branch -- a transfer share
-      ## needs none of them; blocks cross-account setuid/setgid escalation and
-      ## symlink-planting via the share.
-      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec,nosymfollow shared /mnt/shared 2>&1)"; then
+      ## nosuid,nodev,noexec: see the kvm branch -- a transfer share needs none
+      ## of them; blocks cross-account setuid/setgid escalation via the share.
+      ## nosymfollow is deliberately NOT passed here (unlike the 9p/virtiofs
+      ## branch): mount.vboxsf rejects unknown mount options (its option table
+      ## omits nosymfollow), which would leave the share UNMOUNTED. vboxsf
+      ## resolves symlinks host-side, a different model from the kernel 9p path.
+      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: vboxsf: ${vboxsf_error}"
       fi
