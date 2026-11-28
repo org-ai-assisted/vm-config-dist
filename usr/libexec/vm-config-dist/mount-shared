@@ -50,9 +50,17 @@ main() {
   ## mounted so a re-run never chowns/chmods a live mount (which, on virtiofs
   ## passthrough, would mutate the exported HOST directory).
   if ! mountpoint --quiet /mnt/shared; then
+    ## A symlink planted at the mountpoint would make the chown/chmod below FOLLOW
+    ## it and widen an arbitrary target. /mnt is root-only (so this is
+    ## defense-in-depth), and a symlink here is never legitimate -- fail closed
+    ## rather than operate through it.
+    if [ -L /mnt/shared ]; then
+      printf '%s\n' "ERROR: /mnt/shared is a symlink; refusing to operate on it." >&2
+      exit 1
+    fi
     # shellcheck disable=SC2174
     mkdir --parents /mnt/shared --mode 0755 || exit 1
-    chown root:root /mnt/shared || exit 1
+    chown --no-dereference root:root /mnt/shared || exit 1
     ## mkdir --mode only applies at CREATION; enforce the mode explicitly so an
     ## already-existing mountpoint (e.g. one left world-writable by a prior
     ## failed mount) is corrected every run rather than left at its stale mode.
