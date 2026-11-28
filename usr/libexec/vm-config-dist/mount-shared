@@ -104,7 +104,7 @@ main() {
           ## No guest-side fixup on virtiofs: it is PASSTHROUGH, so the mounted
           ## root reflects the HOST dir's real ownership/mode directly. The HOST
           ## is responsible for making its export group-accessible (libvirt-dist
-          ## ships /mnt/shared root:kvmsf 3770); a guest chown/chmod here would
+          ## ships /mnt/shared user:kvmsf 3770); a guest chown/chmod here would
           ## MUTATE the exported host dir (privileged virtiofsd) or fail
           ## (unprivileged), neither of which is the guest's to do.
           true
