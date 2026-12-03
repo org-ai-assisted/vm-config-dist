@@ -18,7 +18,7 @@ shared_folder_users=( 'user' 'sysmaint' )
 main() {
   local virt_type shared_folder_group account_name target_group_id account_dir
   local virtiofs_error ninep_error mounted_transport remount_error
-  local mount_failed_msg vboxsf_error chown_error chmod_error
+  local mount_failed_msg vboxsf_error chown_error chmod_error mkdir_error
 
   virt_type="${1:-}"
   case "${virt_type}" in
@@ -122,10 +122,19 @@ main() {
           for account_name in "${shared_folder_users[@]}"; do
             accountctl "${account_name}" is-user 2>/dev/null || continue
             account_dir="/mnt/shared/${account_name}"
-            ## Create already-private (0700 at creation, no world-exposure window);
-            ## the explicit chmod below re-asserts it and is the warn-on-failure probe.
+            ## Create already-private (0700 at creation, no world-exposure window).
+            ## Guarded like the chown/chmod below: an unguarded failure here would
+            ## abort the whole service under errexit (share already mounted, other
+            ## accounts unprocessed) -- warn and skip to the next account instead.
+            ## This is the EXPECTED path for a non-'user' account under virtiofs
+            ## passthrough on qemu:///session (one host uid), which must degrade to a
+            ## warning, not a failed unit.
             # shellcheck disable=SC2174
-            mkdir --parents --mode 0700 -- "${account_dir}"
+            if ! mkdir_error="$(mkdir --parents --mode 0700 -- "${account_dir}" 2>&1)"; then
+              printf '%s\n' "WARNING: could not create ${account_dir} for account '${account_name}'; it has no reachable share subdir (expected for non-'user' accounts on virtiofs under qemu:///session)." >&2
+              printf '%s\n' "INFO: mkdir: ${mkdir_error}" >&2
+              continue
+            fi
             if ! chown_error="$(chown "${account_name}:" -- "${account_dir}" 2>&1)"; then
               printf '%s\n' "WARNING: could not set ownership on ${account_dir} for account '${account_name}'; it may be unable to access the share (expected for non-'user' accounts on virtiofs under qemu:///session)." >&2
               printf '%s\n' "INFO: chown: ${chown_error}" >&2

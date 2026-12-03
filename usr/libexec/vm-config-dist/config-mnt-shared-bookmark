@@ -19,6 +19,27 @@ printf '%s\n' "${0}: INFO: START" >&2
 ## account.
 bookmark_str="file:///mnt/shared/$(id -un)"
 
+## Pre-per-account layout bookmarked the bare /mnt/shared, now the 0711
+## non-listable mount root -- always stale. Stripped on every run (migration for
+## VMs upgraded from the shared-group layout).
+legacy_bookmark_str='file:///mnt/shared'
+
+## Remove the line EXACTLY matching <str> from <file>. grep --invert-match exits 1
+## when it emits NO lines (<str> was the file's ONLY content) -- a correct empty
+## result here, not an error; under pipefail that 1 would otherwise be read as a
+## failed removal. Only a grep exit >1 (real error) or a sponge failure is fatal.
+## sponge rewrites the file in place atomically. Exact (^..$) anchoring keeps the
+## bare legacy string from also matching the per-account "${bookmark_str}" line.
+remove_bookmark_line() {
+  local file="$1" str="$2"
+  grep --quiet -- "^${str}$" "${file}" || return 0
+  if ! { grep --invert-match -- "^${str}$" "${file}" || [ "${?}" -eq 1 ]; } | sponge "${file}"; then
+    printf '%s\n' "${0}: ERROR: Could not remove '${str}' bookmark from '${file}'!" >&2
+    exit 1
+  fi
+  printf '%s\n' "${0}: INFO: '${str}' removed from '${file}'." >&2
+}
+
 config_mnt_shared_bookmark() {
   local gtk_conf_dir bookmarks_file virt_mode
 
@@ -38,6 +59,9 @@ config_mnt_shared_bookmark() {
     exit 1
   fi
 
+  ## Migration: strip the stale bare /mnt/shared bookmark on every platform.
+  remove_bookmark_line "${bookmarks_file}" "${legacy_bookmark_str}"
+
   virt_mode="$(systemd-detect-virt)" || true
   case "${virt_mode}" in
     oracle|kvm)
@@ -49,15 +73,7 @@ config_mnt_shared_bookmark() {
       ;;
     *)
       printf '%s\n' "${0}: INFO: Removing '${bookmark_str}' bookmark from '${bookmarks_file}' if needed..." >&2
-      if grep --quiet -- "^${bookmark_str}" "${bookmarks_file}"; then
-        if ! grep --invert-match -- "^${bookmark_str}" "${bookmarks_file}" | sponge "${bookmarks_file}"; then
-          printf '%s\n' "${0}: ERROR: Could not remove '${bookmark_str}' bookmark from '${bookmarks_file}'!" >&2
-          exit 1
-        fi
-        printf '%s\n' "${0}: INFO: '${bookmark_str}' removed from '${bookmarks_file}'." >&2
-      else
-        printf '%s\n' "${0}: INFO: '${bookmark_str}' did not exist in '${bookmarks_file}', ok." >&2
-      fi
+      remove_bookmark_line "${bookmarks_file}" "${bookmark_str}"
       ;;
   esac
 }
