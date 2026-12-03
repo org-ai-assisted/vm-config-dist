@@ -14,10 +14,10 @@ in VMs.
 
 Makes setting up a shared folder for virtual machines a bit easier.
 
-* Creates `/mnt/shared` owned by a shared group ("kvmsf" for KVM,
-"vboxsf" for VirtualBox) and adds accounts "user" and "sysmaint" to it.
-The mounted KVM share is mode `3770` (setgid, sticky); the bare mountpoint
-is `0755`. Facilitates auto-mounting of shared folders.
+* On KVM, gives each account ("user" and "sysmaint") its OWN isolated subdir
+inside `/mnt/shared` (`/mnt/shared/<account>`, mode `0700`, owned by that account)
+-- no shared group, no cross-account read. VirtualBox instead uses the "vboxsf"
+group. The bare mountpoint is `0755`. Facilitates auto-mounting of shared folders.
 
 * Helps using shared folders with VirtualBox and KVM a bit
 easier (as in requiring fewer manual steps from the user).

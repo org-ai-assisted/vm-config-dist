@@ -16,14 +16,14 @@ source /usr/libexec/helper-scripts/as_root.sh
 shared_folder_users=( 'user' 'sysmaint' )
 
 main() {
-  local virt_type shared_folder_group account_name target_group_id
+  local virt_type shared_folder_group account_name target_group_id account_dir
   local virtiofs_error ninep_error mounted_transport remount_error
   local mount_failed_msg vboxsf_error chown_error chmod_error
 
   virt_type="${1:-}"
   case "${virt_type}" in
     kvm)
-      shared_folder_group='kvmsf'
+      ## Per-account ISOLATED dirs (no shared group); applied after the mount below.
       ;;
     vbox)
       shared_folder_group='vboxsf'
@@ -34,22 +34,24 @@ main() {
       ;;
   esac
 
-  ## Create group for shared folder permissions and add appropriate users to
-  ## it if needed
-  if ! accountctl "${shared_folder_group}" is-group 2>/dev/null; then
-    /usr/sbin/addgroup "${shared_folder_group}"
-  fi
-  for account_name in "${shared_folder_users[@]}"; do
-    if accountctl "${account_name}" is-user 2>/dev/null; then
-      /usr/sbin/adduser "${account_name}" "${shared_folder_group}" 2>/dev/null || true
+  ## vbox reaches the share via the vboxsf group (mount -o gid=); create it and add
+  ## the accounts. kvm uses per-account 0700 isolation instead and needs no group.
+  if [ "${virt_type}" = 'vbox' ]; then
+    if ! accountctl "${shared_folder_group}" is-group 2>/dev/null; then
+      /usr/sbin/addgroup "${shared_folder_group}"
     fi
-  done
+    for account_name in "${shared_folder_users[@]}"; do
+      if accountctl "${account_name}" is-user 2>/dev/null; then
+        /usr/sbin/adduser "${account_name}" "${shared_folder_group}" 2>/dev/null || true
+      fi
+    done
+  fi
 
-  ## Bare mountpoint: root-owned and NOT group-writable, so when nothing is
-  ## mounted a member cannot drop a setuid binary here (the root fs is suid/exec)
-  ## -- group access is applied to the MOUNTED share only. Skip when already
-  ## mounted so a re-run never chowns/chmods a live mount (which, on virtiofs
-  ## passthrough, would mutate the exported HOST directory).
+  ## Bare mountpoint: root-owned 0755, so when nothing is mounted no account can
+  ## drop a file here (the root fs is suid/exec) -- the per-account subdirs are
+  ## created on the MOUNTED share only. Skip when already mounted so a re-run never
+  ## chowns/chmods a live mount (which, on virtiofs passthrough, would mutate the
+  ## exported HOST directory).
   if ! mountpoint --quiet /mnt/shared; then
     ## A symlink planted at the mountpoint would make the chown/chmod below FOLLOW
     ## it and widen an arbitrary target. /mnt is root-only (so this is
@@ -81,13 +83,11 @@ main() {
       fi
       ## nosuid,nodev,noexec,nosymfollow: a file-transfer share needs no
       ## setuid/setgid, no device nodes, no execution, and no symlink following.
-      ## Without the first three a setuid/setgid binary dropped by one kvmsf
-      ## member (or a compromised guest -- mapped 9p stores the guest mode bits
-      ## in host xattrs) escalates when another member runs it. nosymfollow stops
-      ## a member planting a symlink the other follows off the share: the 3770
-      ## dir is group- but NOT world-writable, so fs.protected_symlinks (which
-      ## needs sticky AND world-writable) does not cover it. All block the
-      ## user<->sysmaint cross-account path.
+      ## Defense-in-depth on top of the per-account 0700 isolation: without the
+      ## first three a setuid/setgid binary written into the share (by this guest,
+      ## or reflected from the host under virtiofs passthrough) cannot escalate if
+      ## ever run; nosymfollow stops a symlink planted in the share being followed
+      ## out of it. Applied to both virtiofs and 9p.
       ## Try virtiofs first, it works much better and is now recommended.
       if virtiofs_error="$(mount -t virtiofs -o nosuid,nodev,noexec,nosymfollow shared /mnt/shared 2>&1)"; then
         mounted_transport='virtiofs'
@@ -97,45 +97,44 @@ main() {
         mounted_transport=''
       fi
       case "${mounted_transport}" in
-        9p)
-          ## accessmode='mapped' presents the host dir's ownership/mode on the
-          ## MOUNTED root, masking the host-side perms -- so only the host-dir
-          ## owner (one account) could reach /mnt/shared. Re-apply the group on
-          ## the mounted root so every shared_folder_users member (user AND
-          ## sysmaint) gets in; mapped mode stores this in host xattrs, leaving
-          ## the host dir perms untouched. setgid: new entries inherit the group.
-          ## sticky: neither member can unlink/replace another's TOP-LEVEL files
-          ## (POSIX does not inherit sticky into member-made subdirs -- an
-          ## inherent shared-group-dir limit, not fixable without ACLs). vbox gets
-          ## the group from its gid=/umask= options. Group ACCESS only, not
-          ## group-WRITE parity with vbox (umask=0007 -> 0660): under 9p mapped a
-          ## new file gets the guest umask (0644, group-READABLE) and neither a
-          ## host-side fmode=/dmode= attach nor a guest default ACL changes the
-          ## guest-visible mode (fmode sets only the host backing mode; 9p mapped
-          ## returns ENOTSUP for setfacl -- both verified on a real boot). So a
-          ## member READs another's files but cannot APPEND; known kvm-vs-vbox
-          ## difference, not a bug to paper over.
-          ## Report a failure loudly rather than swallow it: a silently failed
-          ## chown/chmod leaves the share mounted but with group access NOT
-          ## applied, so kvmsf members (incl. sysmaint) cannot enter -- the exact
-          ## regression this fixup exists to prevent, invisible in the journal.
-          if ! chown_error="$(chown "root:${shared_folder_group}" /mnt/shared 2>&1)"; then
-            printf '%s\n' "WARNING: could not set group ownership on /mnt/shared; kvmsf members (incl. sysmaint) may be unable to access the share." >&2
-            printf '%s\n' "INFO: chown: ${chown_error}" >&2
-          fi
-          if ! chmod_error="$(chmod 3770 /mnt/shared 2>&1)"; then
-            printf '%s\n' "WARNING: could not set mode 3770 on /mnt/shared; setgid/sticky group access is NOT active on the share." >&2
+        9p|virtiofs)
+          ## Per-account ISOLATED subdirs: each guest account gets its OWN 0700 dir
+          ## inside the share, so neither account reads the other's transfers and no
+          ## shared group is needed. 9p mapped stores this ownership in host xattrs
+          ## (host dir perms untouched); virtiofs is PASSTHROUGH, so the chown writes
+          ## through to the exported HOST dir and succeeds only for the account whose
+          ## uid matches the host session uid (normally "user"), FAILING for the
+          ## others under an unprivileged qemu:///session virtiofsd -- "sysmaint"
+          ## there needs virtiofsd idmap.
+          ## Report a failure LOUDLY rather than swallow it: a silently unowned
+          ## subdir leaves that account with no reachable share, invisible in the
+          ## journal (the exact regression this fixup prevents).
+          ##
+          ## First make the mount ROOT traversable by every account (0711: traverse,
+          ## NOT list), or a non-owner account cannot reach its own 0700 leaf below.
+          ## Under 9p mapped the guest-visible root mode comes from THIS xattr write,
+          ## not the host dir mode, so it MUST be set here; under virtiofs passthrough
+          ## it writes through to the per-vm host dir (0711 there too).
+          if ! chmod_error="$(chmod 0711 /mnt/shared 2>&1)"; then
+            printf '%s\n' "WARNING: could not set mode 0711 on /mnt/shared; accounts may be unable to traverse to their per-account subdir." >&2
             printf '%s\n' "INFO: chmod: ${chmod_error}" >&2
           fi
-          ;;
-        virtiofs)
-          ## No guest-side fixup on virtiofs: it is PASSTHROUGH, so the mounted
-          ## root reflects the HOST dir's real ownership/mode directly. The HOST
-          ## is responsible for making its export group-accessible (libvirt-dist
-          ## ships /mnt/shared root:kvmsf 2770); a guest chown/chmod here would
-          ## MUTATE the exported host dir (privileged virtiofsd) or fail
-          ## (unprivileged), neither of which is the guest's to do.
-          true
+          for account_name in "${shared_folder_users[@]}"; do
+            accountctl "${account_name}" is-user 2>/dev/null || continue
+            account_dir="/mnt/shared/${account_name}"
+            ## Create already-private (0700 at creation, no world-exposure window);
+            ## the explicit chmod below re-asserts it and is the warn-on-failure probe.
+            # shellcheck disable=SC2174
+            mkdir --parents --mode 0700 -- "${account_dir}"
+            if ! chown_error="$(chown "${account_name}:" -- "${account_dir}" 2>&1)"; then
+              printf '%s\n' "WARNING: could not set ownership on ${account_dir} for account '${account_name}'; it may be unable to access the share (expected for non-'user' accounts on virtiofs under qemu:///session)." >&2
+              printf '%s\n' "INFO: chown: ${chown_error}" >&2
+            fi
+            if ! chmod_error="$(chmod 0700 -- "${account_dir}" 2>&1)"; then
+              printf '%s\n' "WARNING: could not set mode 0700 on ${account_dir}; per-account isolation is NOT active on it." >&2
+              printf '%s\n' "INFO: chmod: ${chmod_error}" >&2
+            fi
+          done
           ;;
         *)
           printf '%s\n' "${mount_failed_msg}"
