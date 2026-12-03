@@ -37,9 +37,10 @@ Description: usability enhancements inside virtual machines
  .
  Makes setting up a shared folder for virtual machines a bit easier.
  .
-  * Creates a folder `/mnt/shared` with mode `770`, owned by a shared
- group ("kvmsf" for KVM, "vboxsf" for VirtualBox), and adds accounts
- "user" and "sysmaint" to that group so both can use the share.
+  * Creates a folder `/mnt/shared` owned by a shared group ("kvmsf" for
+ KVM, "vboxsf" for VirtualBox), and adds accounts "user" and "sysmaint"
+ to that group so both can use the share. The mounted KVM share is mode
+ `3770` (setgid, sticky); the bare mountpoint is `0755`.
  Facilitates auto-mounting of shared folders.
  .
   * Helps using shared folders with VirtualBox and KVM a bit

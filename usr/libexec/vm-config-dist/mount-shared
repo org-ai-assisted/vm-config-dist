@@ -18,6 +18,7 @@ shared_folder_users=( 'user' 'sysmaint' )
 main() {
   local virt_type shared_folder_group account_name target_group_id
   local virtiofs_error ninep_error mounted_transport remount_error
+  local mount_failed_msg vboxsf_error chown_error chmod_error
 
   virt_type="${1:-}"
   case "${virt_type}" in
@@ -72,7 +73,12 @@ main() {
   ## Copy the appropriate README file, and mount the shared folder if possible.
   case "${virt_type}" in
     kvm)
-      cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
+      ## Placeholder README only onto the BARE dir: skip when already mounted so
+      ## a re-run never drops a file into the live share (on virtiofs passthrough
+      ## that would write into the exported HOST directory).
+      if ! mountpoint --quiet /mnt/shared; then
+        cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
+      fi
       ## nosuid,nodev,noexec,nosymfollow: a file-transfer share needs no
       ## setuid/setgid, no device nodes, no execution, and no symlink following.
       ## Without the first three a setuid/setgid binary dropped by one kvmsf
@@ -109,8 +115,18 @@ main() {
           ## returns ENOTSUP for setfacl -- both verified on a real boot). So a
           ## member READs another's files but cannot APPEND; known kvm-vs-vbox
           ## difference, not a bug to paper over.
-          chown "root:${shared_folder_group}" /mnt/shared || true
-          chmod 3770 /mnt/shared || true
+          ## Report a failure loudly rather than swallow it: a silently failed
+          ## chown/chmod leaves the share mounted but with group access NOT
+          ## applied, so kvmsf members (incl. sysmaint) cannot enter -- the exact
+          ## regression this fixup exists to prevent, invisible in the journal.
+          if ! chown_error="$(chown "root:${shared_folder_group}" /mnt/shared 2>&1)"; then
+            printf '%s\n' "WARNING: could not set group ownership on /mnt/shared; kvmsf members (incl. sysmaint) may be unable to access the share." >&2
+            printf '%s\n' "INFO: chown: ${chown_error}" >&2
+          fi
+          if ! chmod_error="$(chmod 3770 /mnt/shared 2>&1)"; then
+            printf '%s\n' "WARNING: could not set mode 3770 on /mnt/shared; setgid/sticky group access is NOT active on the share." >&2
+            printf '%s\n' "INFO: chmod: ${chmod_error}" >&2
+          fi
           ;;
         virtiofs)
           ## No guest-side fixup on virtiofs: it is PASSTHROUGH, so the mounted
@@ -129,7 +145,10 @@ main() {
       esac
       ;;
     vbox)
-      cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
+      ## Placeholder README only onto the BARE dir: see the kvm branch.
+      if ! mountpoint --quiet /mnt/shared; then
+        cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
+      fi
       target_group_id="$(accountctl vboxsf get-entry group gid)"
       ## nosuid,nodev,noexec: see the kvm branch -- a transfer share needs none
       ## of them; blocks cross-account setuid/setgid escalation via the share.
