@@ -114,7 +114,12 @@ main() {
           ## NOT list), or a non-owner account cannot reach its own 0700 leaf below.
           ## Under 9p mapped the guest-visible root mode comes from THIS xattr write,
           ## not the host dir mode, so it MUST be set here; under virtiofs passthrough
-          ## it writes through to the per-vm host dir (0711 there too).
+          ## it writes through to the per-vm host dir (0711 there too). Ownership is
+          ## NOT set here: under 9p mapped the root (no user.virtfs.* xattr) is already
+          ## presented to the guest as root-owned, so no guest account can rename or
+          ## replace a sibling's 0700 subdir -- verified by the boot test's rename
+          ## probe. (An explicit chown to uid 0 is redundant on 9p and fails loudly on
+          ## virtiofs, where the root is single-account "user" with no sibling anyway.)
           if ! chmod_error="$(chmod 0711 /mnt/shared 2>&1)"; then
             printf '%s\n' "WARNING: could not set mode 0711 on /mnt/shared; accounts may be unable to traverse to their per-account subdir." >&2
             printf '%s\n' "INFO: chmod: ${chmod_error}" >&2
