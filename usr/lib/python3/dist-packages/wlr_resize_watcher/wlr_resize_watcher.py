@@ -23,6 +23,7 @@ from typing import Pattern, NoReturn, Any
 
 import pyudev  # type: ignore
 import schema  # type: ignore
+from stdisplay.stdisplay import stdisplay
 from strict_config_parser import strict_config_parser
 from kernel_cmdline.kernel_cmdline_lib import get_kernel_param
 
@@ -162,7 +163,7 @@ def get_compositor_disp_list() -> list[DisplayInfo] | None:
                     "wlr-randr output! wlr-randr output:",
                     file=sys.stderr,
                 )
-                print("\n".join(wlr_randr_lines), file=sys.stderr)
+                print(stdisplay("\n".join(wlr_randr_lines), sgr=-1), file=sys.stderr)
                 sys.exit(1)
             disp_name = line.split(" ")[0]
             continue
@@ -175,7 +176,7 @@ def get_compositor_disp_list() -> list[DisplayInfo] | None:
                         "a screen in wlr-randr output! wlr-randr output:",
                         file=sys.stderr,
                     )
-                    print("\n".join(wlr_randr_lines), file=sys.stderr)
+                    print(stdisplay("\n".join(wlr_randr_lines), sgr=-1), file=sys.stderr)
                     sys.exit(1)
                 out_list.append(DisplayInfo(disp_name, disp_mode))
             disp_name = line.split(" ")[0]
@@ -218,7 +219,7 @@ def get_compositor_disp_list() -> list[DisplayInfo] | None:
                 "specification! wlr-randr output:",
                 file=sys.stderr,
             )
-            print("\n".join(wlr_randr_lines), file=sys.stderr)
+            print(stdisplay("\n".join(wlr_randr_lines), sgr=-1), file=sys.stderr)
             sys.exit(1)
         if len(line_parts) == 4:
             ## This mode specification is not the active one for the
