@@ -11,15 +11,13 @@ shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
 
-# shellcheck source=../libexec/helper-scripts/get_colors.sh
-source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/get_colors.sh
-
-# shellcheck source=../libexec/helper-scripts/log_run_die.sh
+# shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/log_run_die.sh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/log_run_die.sh
 
-# shellcheck source=../libexec/helper-scripts/as_root.sh
+# shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/as_root.sh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/as_root.sh
 
+# shellcheck disable=SC2034  # read by log_run_die.sh
 log_level=info
 
 log info "Start"
@@ -178,9 +176,9 @@ announce_change() {
   config_option_id="${1:-}"
   normalized_value="${2:-}"
 
-  on_text="${green}${bold}ON${nocolor}"
-  off_text="${red}${bold}OFF${nocolor}"
-  res_text="${cyan}${bold}${normalized_value}${nocolor}"
+  on_text="ON"
+  off_text="OFF"
+  res_text="${normalized_value}"
 
   case "${config_option_id}" in
     'enable_dynamic_resolution')
