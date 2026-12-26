@@ -441,8 +441,8 @@ https://www.whonix.org/wiki/resize
             continue
         print(
             "INFO: matched compositor display "
-            + f"'{matched_compositor_display.disp_name}' "
-            + f"current_mode='{matched_compositor_display.disp_mode}'",
+            + f"{matched_compositor_display.disp_name!r} "
+            + f"current_mode={matched_compositor_display.disp_mode!r}",
             file=sys.stderr,
         )
 
@@ -450,7 +450,7 @@ https://www.whonix.org/wiki/resize
             print(
                 "INFO: mode mismatch -> attempting sync: "
                 + f"'{hw_display.disp_name}' "
-                + f"{matched_compositor_display.disp_mode} "
+                + f"{matched_compositor_display.disp_mode!r} "
                 + f"-> {hw_display.disp_mode}",
                 file=sys.stderr,
             )
@@ -543,7 +543,7 @@ def set_all_displays_resolution_to_default() -> None:
         except subprocess.CalledProcessError:
             print(
                 "WARNING: Unable to set default display resolution for "
-                f"display '{disp.disp_name}'!",
+                f"display {disp.disp_name!r}!",
                 file=sys.stderr,
             )
             traceback.print_exc(file=sys.stderr)
