@@ -423,8 +423,8 @@ https://www.whonix.org/wiki/resize
 
     for hw_display in hw_disp_list:
         print(
-            f"INFO: checking hw display '{hw_display.disp_name}' "
-            + f"native_mode='{hw_display.disp_mode}'",
+            f"INFO: checking hw display {hw_display.disp_name!r} "
+            + f"native_mode={hw_display.disp_mode!r}",
             file=sys.stderr,
         )
         matched_compositor_display: DisplayInfo | None = None
@@ -435,7 +435,7 @@ https://www.whonix.org/wiki/resize
         if matched_compositor_display is None:
             print(
                 "INFO: no compositor match for hw display "
-                + f"'{hw_display.disp_name}', skipping",
+                + f"{hw_display.disp_name!r}, skipping",
                 file=sys.stderr,
             )
             continue
@@ -449,9 +449,9 @@ https://www.whonix.org/wiki/resize
         if hw_display.disp_mode != matched_compositor_display.disp_mode:
             print(
                 "INFO: mode mismatch -> attempting sync: "
-                + f"'{hw_display.disp_name}' "
+                + f"{hw_display.disp_name!r} "
                 + f"{matched_compositor_display.disp_mode!r} "
-                + f"-> {hw_display.disp_mode}",
+                + f"-> {hw_display.disp_mode!r}",
                 file=sys.stderr,
             )
             try:
@@ -466,21 +466,21 @@ https://www.whonix.org/wiki/resize
                     check=True,
                 )
                 print(
-                    f"INFO: synced display '{hw_display.disp_name}' to "
-                    + f"'{hw_display.disp_mode}@60'",
+                    f"INFO: synced display {hw_display.disp_name!r} to "
+                    + f"{hw_display.disp_mode!r} at 60 Hz",
                     file=sys.stderr,
                 )
             except subprocess.CalledProcessError:
                 print(
                     "WARNING: Unable to sync display resolution for display "
-                    + f"'{hw_display.disp_name}'!",
+                    + f"{hw_display.disp_name!r}!",
                     file=sys.stderr,
                 )
                 traceback.print_exc(file=sys.stderr)
         else:
             print(
-                f"INFO: display '{hw_display.disp_name}' already matches "
-                + f"native mode '{hw_display.disp_mode}', no action needed",
+                f"INFO: display {hw_display.disp_name!r} already matches "
+                + f"native mode {hw_display.disp_mode!r}, no action needed",
                 file=sys.stderr,
             )
 
