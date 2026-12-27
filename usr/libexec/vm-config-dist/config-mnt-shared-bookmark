@@ -13,23 +13,20 @@ export LC_ALL=C
 
 printf '%s\n' "${0}: INFO: START" >&2
 
-## Bookmark the CURRENT account's own per-account share subdir: mount-shared gives
-## each account an isolated /mnt/shared/<account> (0700), so /mnt/shared itself is
-## not where this account's files land. Runs in the user session, so id -un is the
-## account.
-bookmark_str="file:///mnt/shared/$(id -un)"
+## A mounted KVM share has an isolated /mnt/shared/<account> (0700) per account, and
+## its root cannot be listed. Runs in the user session, so id -un is the account.
+account_bookmark_str="file:///mnt/shared/$(id -un)"
 
-## Pre-per-account layout bookmarked the bare /mnt/shared, now the 0711
-## non-listable mount root -- always stale. Stripped on every run (migration for
-## VMs upgraded from the shared-group layout).
-legacy_bookmark_str='file:///mnt/shared'
+## VirtualBox shares have no per-account directories. Without a mounted share,
+## /mnt/shared contains the setup instructions.
+root_bookmark_str='file:///mnt/shared'
 
 ## Remove the line EXACTLY matching <str> from <file>. grep --invert-match exits 1
 ## when it emits NO lines (<str> was the file's ONLY content) -- a correct empty
 ## result here, not an error; under pipefail that 1 would otherwise be read as a
 ## failed removal. Only a grep exit >1 (real error) or a sponge failure is fatal.
 ## sponge rewrites the file in place atomically. Exact (^..$) anchoring keeps the
-## bare legacy string from also matching the per-account "${bookmark_str}" line.
+## root bookmark from also matching the per-account line.
 remove_bookmark_line() {
   local file="$1" str="$2"
   grep --quiet -- "^${str}$" "${file}" || return 0
@@ -41,7 +38,7 @@ remove_bookmark_line() {
 }
 
 config_mnt_shared_bookmark() {
-  local gtk_conf_dir bookmarks_file virt_mode
+  local gtk_conf_dir bookmarks_file virt_mode bookmark_str wanted_bookmark_str
 
   if [ -z "${XDG_CONFIG_HOME:-}" ]; then
     printf '%s\n' "${0}: ERROR: 'XDG_CONFIG_HOME' is not set!" >&2
@@ -59,23 +56,34 @@ config_mnt_shared_bookmark() {
     exit 1
   fi
 
-  ## Migration: strip the stale bare /mnt/shared bookmark on every platform.
-  remove_bookmark_line "${bookmarks_file}" "${legacy_bookmark_str}"
-
+  wanted_bookmark_str=''
   virt_mode="$(systemd-detect-virt)" || true
   case "${virt_mode}" in
-    oracle|kvm)
-      printf '%s\n' "${0}: INFO: Adding '${bookmark_str}' bookmark to '${bookmarks_file}' if needed..." >&2
-      if ! append-once "${bookmarks_file}" "${bookmark_str}"; then
-        printf '%s\n' "${0}: ERROR: Could not add '${bookmark_str}' bookmark to '${bookmarks_file}'!" >&2
-        exit 1
+    oracle)
+      wanted_bookmark_str="${root_bookmark_str}"
+      ;;
+    kvm)
+      if mountpoint --quiet /mnt/shared; then
+        wanted_bookmark_str="${account_bookmark_str}"
+      else
+        wanted_bookmark_str="${root_bookmark_str}"
       fi
       ;;
-    *)
-      printf '%s\n' "${0}: INFO: Removing '${bookmark_str}' bookmark from '${bookmarks_file}' if needed..." >&2
-      remove_bookmark_line "${bookmarks_file}" "${bookmark_str}"
-      ;;
   esac
+
+  for bookmark_str in "${account_bookmark_str}" "${root_bookmark_str}"; do
+    if [ "${bookmark_str}" != "${wanted_bookmark_str}" ]; then
+      remove_bookmark_line "${bookmarks_file}" "${bookmark_str}"
+    fi
+  done
+
+  if [ -n "${wanted_bookmark_str}" ]; then
+    printf '%s\n' "${0}: INFO: Adding '${wanted_bookmark_str}' bookmark to '${bookmarks_file}' if needed..." >&2
+    if ! append-once "${bookmarks_file}" "${wanted_bookmark_str}"; then
+      printf '%s\n' "${0}: ERROR: Could not add '${wanted_bookmark_str}' bookmark to '${bookmarks_file}'!" >&2
+      exit 1
+    fi
+  fi
 }
 
 config_mnt_shared_bookmark
