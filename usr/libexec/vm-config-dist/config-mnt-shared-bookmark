@@ -15,22 +15,24 @@ printf '%s\n' "${0}: INFO: START" >&2
 
 ## A mounted KVM share has an isolated /mnt/shared/<account> (0700) per account, and
 ## its root cannot be listed. Runs in the user session, so id -un is the account.
-account_bookmark_str="file:///mnt/shared/$(id -un)"
+shared_dir="${VM_CONFIG_DIST_SHARED_DIR:-/mnt/shared}"
+account_dir="${shared_dir}/$(id -un)"
+account_bookmark_str="file://${account_dir}"
 
 ## VirtualBox shares have no per-account directories. Without a mounted share,
 ## /mnt/shared contains the setup instructions.
-root_bookmark_str='file:///mnt/shared'
+root_bookmark_str="file://${shared_dir}"
 
 ## Remove the line EXACTLY matching <str> from <file>. grep --invert-match exits 1
 ## when it emits NO lines (<str> was the file's ONLY content) -- a correct empty
 ## result here, not an error; under pipefail that 1 would otherwise be read as a
 ## failed removal. Only a grep exit >1 (real error) or a sponge failure is fatal.
-## sponge rewrites the file in place atomically. Exact (^..$) anchoring keeps the
+## sponge rewrites the file in place atomically. Matching the whole line keeps the
 ## root bookmark from also matching the per-account line.
 remove_bookmark_line() {
   local file="$1" str="$2"
-  grep --quiet -- "^${str}$" "${file}" || return 0
-  if ! { grep --invert-match -- "^${str}$" "${file}" || [ "${?}" -eq 1 ]; } | sponge "${file}"; then
+  grep --quiet --fixed-strings --line-regexp -- "${str}" "${file}" || return 0
+  if ! { grep --invert-match --fixed-strings --line-regexp -- "${str}" "${file}" || [ "${?}" -eq 1 ]; } | sponge "${file}"; then
     printf '%s\n' "${0}: ERROR: Could not remove '${str}' bookmark from '${file}'!" >&2
     exit 1
   fi
@@ -62,12 +64,13 @@ config_mnt_shared_bookmark() {
     oracle)
       wanted_bookmark_str="${root_bookmark_str}"
       ;;
-    kvm)
-      if mountpoint --quiet /mnt/shared; then
-        wanted_bookmark_str="${account_bookmark_str}"
-      else
+    kvm|qemu)
+      if ! mountpoint --quiet "${shared_dir}"; then
         wanted_bookmark_str="${root_bookmark_str}"
+      elif [ -O "${account_dir}" ]; then
+        wanted_bookmark_str="${account_bookmark_str}"
       fi
+      ## Otherwise mount-shared could not set up a directory for this account.
       ;;
   esac
 
