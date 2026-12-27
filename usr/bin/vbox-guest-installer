@@ -58,6 +58,8 @@ find_latest_installed_kernel() {
     current_kver="${kernel_item##*/vmlinuz-}"
     [[ "${current_kver}" == [0-9]* ]] || continue
     ## Need kernel modules and headers for a particular kernel to be useful.
+    ## Accepted limitation: the architecture is not checked, since the build chroot
+    ## has kernels of a single architecture.
     [ -d "/usr/lib/modules/${current_kver}/build" ] || continue
     if [ -z "${newest_kver}" ] || dpkg --compare-versions "${current_kver}" gt "${newest_kver}"; then
       newest_kver="${current_kver}"
