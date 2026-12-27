@@ -15,6 +15,8 @@ printf '%s\n' "${0}: INFO: START" >&2
 
 ## A mounted KVM share has an isolated /mnt/shared/<account> (0700) per account, and
 ## its root cannot be listed. Runs in the user session, so id -un is the account.
+## The variable is for tests. It is not validated, since only the account that runs
+## the script can set it (same principal, out of scope in Threat model C).
 shared_dir="${VM_CONFIG_DIST_SHARED_DIR:-/mnt/shared}"
 account_dir="${shared_dir}/$(id -un)"
 account_bookmark_str="file://${account_dir}"
@@ -67,7 +69,7 @@ config_mnt_shared_bookmark() {
     kvm|qemu)
       if ! mountpoint --quiet "${shared_dir}"; then
         wanted_bookmark_str="${root_bookmark_str}"
-      elif [ -O "${account_dir}" ]; then
+      elif [ -d "${account_dir}" ] && [ -O "${account_dir}" ]; then
         wanted_bookmark_str="${account_bookmark_str}"
       fi
       ## Otherwise mount-shared could not set up a directory for this account.
