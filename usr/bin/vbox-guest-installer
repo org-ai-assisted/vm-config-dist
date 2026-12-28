@@ -58,8 +58,8 @@ find_latest_installed_kernel() {
     current_kver="${kernel_item##*/vmlinuz-}"
     [[ "${current_kver}" == [0-9]* ]] || continue
     ## Need kernel modules and headers for a particular kernel to be useful.
-    ## Accepted limitation: the architecture is not checked, since the build chroot
-    ## has kernels of a single architecture.
+    ## No need to check architecture, only kernels for one arch will be
+    ## installed at once.
     [ -d "/usr/lib/modules/${current_kver}/build" ] || continue
     if [ -z "${newest_kver}" ] || dpkg --compare-versions "${current_kver}" gt "${newest_kver}"; then
       newest_kver="${current_kver}"
@@ -143,13 +143,6 @@ else
    exit 0
 fi
 
-## Extract and RUN the Guest Additions installer from /var/lib, never /var/cache.
-## remount-secure mounts /var/cache noexec at levels 2 and 3, which would block
-## executing VBoxLinuxAdditions.run and install.sh from the extraction directory
-## (vbox-guest-installer also runs at runtime on a real VirtualBox guest, where
-## remount-secure is active). /var itself cannot be noexec (executable package
-## maintainer scripts run from under /var), so /var/lib/vm-config-dist stays
-## runnable.
 vbox_ga_extracted_iso_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-iso"
 vbox_ga_extracted_makeself_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-makeself"
 

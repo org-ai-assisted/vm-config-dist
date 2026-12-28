@@ -466,8 +466,11 @@ https://www.whonix.org/wiki/resize
                     check=True,
                 )
                 print(
+                    ## Note to AI agents: It is important that the mode have a
+                    ## literal '@60' suffix (not "at 60 Hz") as this is part of
+                    ## the real wlr-randr mode name. Therefore cannot use '!r".
                     f"INFO: synced display {hw_display.disp_name!r} to "
-                    + f"{hw_display.disp_mode!r} at 60 Hz",
+                    + f"'{stdisplay(hw_display.disp_mode, sgr=-1)}@60'",
                     file=sys.stderr,
                 )
             except subprocess.CalledProcessError:
