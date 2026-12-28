@@ -9,19 +9,21 @@ set -o errtrace
 set -o pipefail
 shopt -s inherit_errexit
 shopt -s shift_verbose
+export LC_ALL=C
 
 source /usr/libexec/helper-scripts/as_root.sh
 
 shared_folder_users=( 'user' 'sysmaint' )
 
 main() {
-  local virt_type shared_folder_group account_name target_group_id
-  local virtiofs_error ninep_error
+  local virt_type shared_folder_group account_name target_group_id account_dir
+  local virtiofs_error ninep_error mounted_transport remount_error
+  local mount_failed_msg vboxsf_error chown_error chmod_error mkdir_error
 
   virt_type="${1:-}"
   case "${virt_type}" in
     kvm)
-      shared_folder_group='kvmsf'
+      ## Per-account ISOLATED dirs (no shared group); applied after the mount below.
       ;;
     vbox)
       shared_folder_group='vboxsf'
@@ -32,42 +34,167 @@ main() {
       ;;
   esac
 
-  ## Create group for shared folder permissions and add appropriate users to
-  ## it if needed
-  if ! accountctl "${shared_folder_group}" is-group 2>/dev/null; then
-    /usr/sbin/addgroup "${shared_folder_group}"
-  fi
-  for account_name in "${shared_folder_users[@]}"; do
-    if accountctl "${account_name}" is-user 2>/dev/null; then
-      /usr/sbin/adduser "${account_name}" "${shared_folder_group}" 2>/dev/null || true
+  ## vbox reaches the share via the vboxsf group (mount -o gid=); create it and add
+  ## the accounts. kvm uses per-account 0700 isolation instead and needs no group.
+  if [ "${virt_type}" = 'vbox' ]; then
+    if ! accountctl "${shared_folder_group}" is-group 2>/dev/null; then
+      /usr/sbin/addgroup "${shared_folder_group}"
     fi
-  done
+    for account_name in "${shared_folder_users[@]}"; do
+      if accountctl "${account_name}" is-user 2>/dev/null; then
+        /usr/sbin/adduser "${account_name}" "${shared_folder_group}" 2>/dev/null || true
+      fi
+    done
+  fi
 
-  ## Create shared folder.
-  # shellcheck disable=SC2174
-  mkdir --parents /mnt/shared --mode 770 || exit 1
-  chown "root:${shared_folder_group}" /mnt/shared || exit 1
+  ## Bare mountpoint: root-owned 0755, so when nothing is mounted no account can
+  ## drop a file here (the root fs is suid/exec) -- the per-account subdirs are
+  ## created on the MOUNTED share only. Skip when already mounted so a re-run never
+  ## chowns/chmods a live mount (which, on virtiofs passthrough, would mutate the
+  ## exported HOST directory).
+  if ! mountpoint --quiet /mnt/shared; then
+    ## A symlink planted at the mountpoint would make the chown/chmod below FOLLOW
+    ## it and widen an arbitrary target. /mnt is root-only (so this is
+    ## defense-in-depth), and a symlink here is never legitimate -- fail closed
+    ## rather than operate through it.
+    if [ -L /mnt/shared ]; then
+      printf '%s\n' "ERROR: /mnt/shared is a symlink; refusing to operate on it." >&2
+      exit 1
+    fi
+    # shellcheck disable=SC2174
+    mkdir --parents /mnt/shared --mode 0755 || exit 1
+    chown --no-dereference root:root /mnt/shared || exit 1
+    ## mkdir --mode only applies at CREATION; enforce the mode explicitly so an
+    ## already-existing mountpoint (e.g. one left world-writable by a prior
+    ## failed mount) is corrected every run rather than left at its stale mode.
+    chmod 0755 /mnt/shared || exit 1
+  fi
 
   mount_failed_msg="INFO: could not mount /mnt/shared; leaving it unmounted. Probably no share named 'shared' is configured on the host."
 
   ## Copy the appropriate README file, and mount the shared folder if possible.
   case "${virt_type}" in
     kvm)
-      cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
-      ## Try virtiofs first, it works much better and is now recommended.
-      if ! virtiofs_error="$(mount -t virtiofs shared /mnt/shared 2>&1)" \
-        && ! ninep_error="$(mount -t 9p -o trans=virtio shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
-        printf '%s\n' "${mount_failed_msg}"
-        printf '%s\n' "INFO: virtiofs: ${virtiofs_error}"
-        printf '%s\n' "INFO: 9p: ${ninep_error}"
+      ## Placeholder README only onto the BARE dir: skip when already mounted so
+      ## a re-run never drops a file into the live share (on virtiofs passthrough
+      ## that would write into the exported HOST directory).
+      if ! mountpoint --quiet /mnt/shared; then
+        cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-kvm-README.md /mnt/shared/README.md || true
       fi
+      ## nosuid,nodev,noexec,nosymfollow: a file-transfer share needs no
+      ## setuid/setgid, no device nodes, no execution, and no symlink following.
+      ## Defense-in-depth on top of the per-account 0700 isolation: without the
+      ## first three a setuid/setgid binary written into the share (by this guest,
+      ## or reflected from the host under virtiofs passthrough) cannot escalate if
+      ## ever run; nosymfollow stops a symlink planted in the share being followed
+      ## out of it. Applied to both virtiofs and 9p.
+      ## Try virtiofs first, it works much better and is now recommended.
+      if virtiofs_error="$(mount -t virtiofs -o nosuid,nodev,noexec,nosymfollow shared /mnt/shared 2>&1)"; then
+        mounted_transport='virtiofs'
+      elif ninep_error="$(mount -t 9p -o trans=virtio,nosuid,nodev,noexec,nosymfollow shared /mnt/shared -oversion=9p2000.L 2>&1)"; then
+        mounted_transport='9p'
+      else
+        mounted_transport=''
+      fi
+      case "${mounted_transport}" in
+        9p|virtiofs)
+          ## Per-account ISOLATED subdirs: each guest account gets its OWN 0700 dir
+          ## inside the share, so neither account reads the other's transfers and no
+          ## shared group is needed. 9p mapped stores this ownership in host xattrs
+          ## (host dir perms untouched); virtiofs is PASSTHROUGH, so the chown writes
+          ## through to the exported HOST dir and succeeds only for the account whose
+          ## uid matches the host session uid (normally "user"), FAILING for the
+          ## others under an unprivileged qemu:///session virtiofsd -- "sysmaint"
+          ## there needs virtiofsd idmap.
+          ## Report a failure LOUDLY rather than swallow it: a silently unowned
+          ## subdir leaves that account with no reachable share, invisible in the
+          ## journal (the exact regression this fixup prevents).
+          ##
+          ## First make the mount ROOT traversable by every account (0711: traverse,
+          ## NOT list), or a non-owner account cannot reach its own 0700 leaf below.
+          ## Under 9p mapped the guest-visible root mode comes from THIS xattr write,
+          ## not the host dir mode, so it MUST be set here; under virtiofs passthrough
+          ## it writes through to the per-vm host dir (0711 there too). Ownership is
+          ## NOT set here: under 9p mapped the root (no user.virtfs.* xattr) is already
+          ## presented to the guest as root-owned, so no guest account can rename or
+          ## replace a sibling's 0700 subdir -- verified by the boot test's rename
+          ## probe. (An explicit chown to uid 0 is redundant on 9p and fails loudly on
+          ## virtiofs, where the root is single-account "user" with no sibling anyway.)
+          if ! chmod_error="$(chmod 0711 /mnt/shared 2>&1)"; then
+            printf '%s\n' "WARNING: could not set mode 0711 on /mnt/shared; accounts may be unable to traverse to their per-account subdir." >&2
+            printf '%s\n' "INFO: chmod: ${chmod_error}" >&2
+          fi
+          for account_name in "${shared_folder_users[@]}"; do
+            accountctl "${account_name}" is-user 2>/dev/null || continue
+            account_dir="/mnt/shared/${account_name}"
+            ## Create already-private (0700 at creation, no world-exposure window).
+            ## Guarded like the chown/chmod below: an unguarded failure here would
+            ## abort the whole service under errexit (share already mounted, other
+            ## accounts unprocessed) -- warn and skip to the next account instead.
+            ## This is the EXPECTED path for a non-'user' account under virtiofs
+            ## passthrough on qemu:///session (one host uid), which must degrade to a
+            ## warning, not a failed unit.
+            # shellcheck disable=SC2174
+            if ! mkdir_error="$(mkdir --parents --mode 0700 -- "${account_dir}" 2>&1)"; then
+              printf '%s\n' "WARNING: could not create ${account_dir} for account '${account_name}'; it has no reachable share subdir (expected for non-'user' accounts on virtiofs under qemu:///session)." >&2
+              printf '%s\n' "INFO: mkdir: ${mkdir_error}" >&2
+              continue
+            fi
+            if ! chown_error="$(chown "${account_name}:" -- "${account_dir}" 2>&1)"; then
+              printf '%s\n' "WARNING: could not set ownership on ${account_dir} for account '${account_name}'; it may be unable to access the share (expected for non-'user' accounts on virtiofs under qemu:///session)." >&2
+              printf '%s\n' "INFO: chown: ${chown_error}" >&2
+            fi
+            if ! chmod_error="$(chmod 0700 -- "${account_dir}" 2>&1)"; then
+              printf '%s\n' "WARNING: could not set mode 0700 on ${account_dir}; per-account isolation is NOT active on it." >&2
+              printf '%s\n' "INFO: chmod: ${chmod_error}" >&2
+            fi
+          done
+          ;;
+        *)
+          printf '%s\n' "${mount_failed_msg}"
+          printf '%s\n' "INFO: virtiofs: ${virtiofs_error}"
+          printf '%s\n' "INFO: 9p: ${ninep_error}"
+          ;;
+      esac
       ;;
     vbox)
-      cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
+      ## Placeholder README only onto the BARE dir: see the kvm branch.
+      if ! mountpoint --quiet /mnt/shared; then
+        cp --no-clobber -- /usr/share/doc/vm-config-dist/shared-folder-vbox-README.md /mnt/shared/README.md || true
+      fi
       target_group_id="$(accountctl vboxsf get-entry group gid)"
-      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007 shared /mnt/shared 2>&1)"; then
+      ## nosuid,nodev,noexec: see the kvm branch -- a transfer share needs none
+      ## of them; blocks cross-account setuid/setgid escalation via the share.
+      ## nosymfollow cannot be passed to mount.vboxsf: its option table omits it
+      ## and vboxsf rejects unknown options, so passing it would leave the share
+      ## UNMOUNTED. But the share still needs symlink-follow protection, matching
+      ## the 9p/virtiofs branch: vboxsf presents a host-side symlink to the guest
+      ## as a real symlink inode (it does NOT resolve it host-side), and the guest
+      ## follows it into the guest namespace -- verified on a booted guest, cat of
+      ## a host symlink returned the guest target. SharedFoldersEnableSymlinksCreate
+      ## gates only guest CREATION of symlinks, not FOLLOWING of host ones, so the
+      ## gap is present at the VirtualBox default. It is re-applied below at the VFS
+      ## layer, which mount.vboxsf itself cannot express.
+      if ! vboxsf_error="$(mount -t vboxsf -o uid=0,gid="${target_group_id}",umask=0007,nosuid,nodev,noexec shared /mnt/shared 2>&1)"; then
         printf '%s\n' "${mount_failed_msg}"
         printf '%s\n' "INFO: vboxsf: ${vboxsf_error}"
+      else
+        ## Re-apply nosymfollow at the VFS layer, which mount.vboxsf cannot
+        ## express. remount,bind rewrites the EXISTING vboxsf mount's per-mount
+        ## flags: MS_BIND makes it a mountpoint-flags change that bypasses vboxsf's
+        ## superblock reconfigure, so vboxsf's option table is never consulted and
+        ## no second mount is stacked. A plain bind of /mnt/shared onto itself was
+        ## rejected: it leaves the flag on a removable TOP mount, so one umount
+        ## peels it and leaves the share mounted-but-followable, and binding into
+        ## this unit's MS_SHARED peer group multiplies mounts on re-run (both
+        ## verified on a booted guest). remount,bind resets any per-mount flag not
+        ## restated, so all four are listed. Best-effort: on failure the share
+        ## stays mounted but unhardened (file transfer must keep working) and the
+        ## failure is reported loudly.
+        if ! remount_error="$(mount -o remount,bind,nosuid,nodev,noexec,nosymfollow /mnt/shared 2>&1)"; then
+          printf '%s\n' "WARNING: could not re-apply nosymfollow to /mnt/shared; symlink-follow protection is NOT active."
+          printf '%s\n' "INFO: remount: ${remount_error}"
+        fi
       fi
       ;;
   esac

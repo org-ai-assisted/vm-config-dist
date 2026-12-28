@@ -14,9 +14,10 @@ in VMs.
 
 Makes setting up a shared folder for virtual machines a bit easier.
 
-* Creates a folder `/mnt/shared` with `chmod 777`, adds a group
-"vboxsf", and adds account "user" to group "vboxsf". Facilitates auto-mounting
-of shared folders.
+* On KVM, gives each account ("user" and "sysmaint") its OWN isolated subdir
+inside `/mnt/shared` (`/mnt/shared/<account>`, mode `0700`, owned by that account)
+-- no shared group, no cross-account read. VirtualBox instead uses the "vboxsf"
+group. The bare mountpoint is `0755`. Facilitates auto-mounting of shared folders.
 
 * Helps using shared folders with VirtualBox and KVM a bit
 easier (as in requiring fewer manual steps from the user).

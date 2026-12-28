@@ -23,6 +23,7 @@ from typing import Pattern, NoReturn, Any
 
 import pyudev  # type: ignore
 import schema  # type: ignore
+from stdisplay.stdisplay import stdisplay
 from strict_config_parser import strict_config_parser
 from kernel_cmdline.kernel_cmdline_lib import get_kernel_param
 
@@ -162,7 +163,7 @@ def get_compositor_disp_list() -> list[DisplayInfo] | None:
                     "wlr-randr output! wlr-randr output:",
                     file=sys.stderr,
                 )
-                print("\n".join(wlr_randr_lines), file=sys.stderr)
+                print(stdisplay("\n".join(wlr_randr_lines), sgr=-1), file=sys.stderr)
                 sys.exit(1)
             disp_name = line.split(" ")[0]
             continue
@@ -175,7 +176,7 @@ def get_compositor_disp_list() -> list[DisplayInfo] | None:
                         "a screen in wlr-randr output! wlr-randr output:",
                         file=sys.stderr,
                     )
-                    print("\n".join(wlr_randr_lines), file=sys.stderr)
+                    print(stdisplay("\n".join(wlr_randr_lines), sgr=-1), file=sys.stderr)
                     sys.exit(1)
                 out_list.append(DisplayInfo(disp_name, disp_mode))
             disp_name = line.split(" ")[0]
@@ -218,7 +219,7 @@ def get_compositor_disp_list() -> list[DisplayInfo] | None:
                 "specification! wlr-randr output:",
                 file=sys.stderr,
             )
-            print("\n".join(wlr_randr_lines), file=sys.stderr)
+            print(stdisplay("\n".join(wlr_randr_lines), sgr=-1), file=sys.stderr)
             sys.exit(1)
         if len(line_parts) == 4:
             ## This mode specification is not the active one for the
@@ -422,8 +423,8 @@ https://www.whonix.org/wiki/resize
 
     for hw_display in hw_disp_list:
         print(
-            f"INFO: checking hw display '{hw_display.disp_name}' "
-            + f"native_mode='{hw_display.disp_mode}'",
+            f"INFO: checking hw display {hw_display.disp_name!r} "
+            + f"native_mode={hw_display.disp_mode!r}",
             file=sys.stderr,
         )
         matched_compositor_display: DisplayInfo | None = None
@@ -434,23 +435,23 @@ https://www.whonix.org/wiki/resize
         if matched_compositor_display is None:
             print(
                 "INFO: no compositor match for hw display "
-                + f"'{hw_display.disp_name}', skipping",
+                + f"{hw_display.disp_name!r}, skipping",
                 file=sys.stderr,
             )
             continue
         print(
             "INFO: matched compositor display "
-            + f"'{matched_compositor_display.disp_name}' "
-            + f"current_mode='{matched_compositor_display.disp_mode}'",
+            + f"{matched_compositor_display.disp_name!r} "
+            + f"current_mode={matched_compositor_display.disp_mode!r}",
             file=sys.stderr,
         )
 
         if hw_display.disp_mode != matched_compositor_display.disp_mode:
             print(
                 "INFO: mode mismatch -> attempting sync: "
-                + f"'{hw_display.disp_name}' "
-                + f"{matched_compositor_display.disp_mode} "
-                + f"-> {hw_display.disp_mode}",
+                + f"{hw_display.disp_name!r} "
+                + f"{matched_compositor_display.disp_mode!r} "
+                + f"-> {hw_display.disp_mode!r}",
                 file=sys.stderr,
             )
             try:
@@ -465,21 +466,21 @@ https://www.whonix.org/wiki/resize
                     check=True,
                 )
                 print(
-                    f"INFO: synced display '{hw_display.disp_name}' to "
-                    + f"'{hw_display.disp_mode}@60'",
+                    f"INFO: synced display {hw_display.disp_name!r} to "
+                    + f"{hw_display.disp_mode!r} at 60 Hz",
                     file=sys.stderr,
                 )
             except subprocess.CalledProcessError:
                 print(
                     "WARNING: Unable to sync display resolution for display "
-                    + f"'{hw_display.disp_name}'!",
+                    + f"{hw_display.disp_name!r}!",
                     file=sys.stderr,
                 )
                 traceback.print_exc(file=sys.stderr)
         else:
             print(
-                f"INFO: display '{hw_display.disp_name}' already matches "
-                + f"native mode '{hw_display.disp_mode}', no action needed",
+                f"INFO: display {hw_display.disp_name!r} already matches "
+                + f"native mode {hw_display.disp_mode!r}, no action needed",
                 file=sys.stderr,
             )
 
@@ -542,7 +543,7 @@ def set_all_displays_resolution_to_default() -> None:
         except subprocess.CalledProcessError:
             print(
                 "WARNING: Unable to set default display resolution for "
-                f"display '{disp.disp_name}'!",
+                f"display {disp.disp_name!r}!",
                 file=sys.stderr,
             )
             traceback.print_exc(file=sys.stderr)

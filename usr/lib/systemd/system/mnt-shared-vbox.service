@@ -2,7 +2,7 @@
 ## See the file COPYING for copying conditions.
 
 [Unit]
-Description=creates group "vboxsf" and adds account "user" to it
+Description=Mounts VirtualBox shared folder during start
 Documentation=https://github.com/Kicksecure/vm-config-dist
 ConditionVirtualization=oracle
 
