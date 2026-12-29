@@ -7,58 +7,78 @@ set -o errexit
 set -o nounset
 set -o errtrace
 set -o pipefail
+shopt -s inherit_errexit
+shopt -s shift_verbose
+export LC_ALL=C
 
-printf "%s\n" "$0: INFO: START" >&2
+printf '%s\n' "${0}: INFO: START" >&2
 
-command -v systemd-detect-virt >/dev/null
-command -v sponge >/dev/null
-command -v append-once >/dev/null
+shared_dir="${VM_CONFIG_DIST_SHARED_DIR:-/mnt/shared}"
+account_dir="${shared_dir}/$(id -un)"
+account_bookmark_str="file://${account_dir}"
 
-bookmark_str='file:///mnt/shared'
+root_bookmark_str="file://${shared_dir}"
+
+remove_bookmark_line() {
+  local file="$1" str="$2"
+  grep --fixed-strings --line-regexp -- "${str}" "${file}" >/dev/null || return 0
+  if ! { grep --invert-match --fixed-strings --line-regexp -- "${str}" "${file}" || [ "${?}" -eq 1 ]; } | sponge "${file}"; then
+    printf '%s\n' "${0}: ERROR: Could not remove '${str}' bookmark from '${file}'!" >&2
+    exit 1
+  fi
+  printf '%s\n' "${0}: INFO: '${str}' removed from '${file}'." >&2
+}
 
 config_mnt_shared_bookmark() {
-  local gtk_conf_dir bookmarks_file virt_mode
+  local gtk_conf_dir bookmarks_file virt_mode bookmark_str wanted_bookmark_str
 
   if [ -z "${XDG_CONFIG_HOME:-}" ]; then
-    printf '%s\n' "$0: ERROR: 'XDG_CONFIG_HOME' is not set!" >&2
+    printf '%s\n' "${0}: ERROR: 'XDG_CONFIG_HOME' is not set!" >&2
     exit 1
   fi
 
-  gtk_conf_dir="$XDG_CONFIG_HOME/gtk-3.0"
-  bookmarks_file="$gtk_conf_dir/bookmarks"
-  if ! mkdir --verbose --parents -- "$gtk_conf_dir"; then
-    printf '%s\n' "$0: ERROR: Could not ensure existence of directory '$gtk_conf_dir'!" >&2
+  gtk_conf_dir="${XDG_CONFIG_HOME}/gtk-3.0"
+  bookmarks_file="${gtk_conf_dir}/bookmarks"
+  if ! mkdir --verbose --parents -- "${gtk_conf_dir}"; then
+    printf '%s\n' "${0}: ERROR: Could not ensure existence of directory '${gtk_conf_dir}'!" >&2
     exit 1
   fi
-  if ! touch -- "$bookmarks_file"; then
-    printf '%s\n' "$0: ERROR: Could not ensure existence of file '$bookmarks_file'!" >&2
+  if ! touch -- "${bookmarks_file}"; then
+    printf '%s\n' "${0}: ERROR: Could not ensure existence of file '${bookmarks_file}'!" >&2
     exit 1
   fi
 
+  wanted_bookmark_str=''
   virt_mode="$(systemd-detect-virt)" || true
-  case "$virt_mode" in
-    oracle|kvm)
-      printf '%s\n' "$0: INFO: Adding '$bookmark_str' bookmark to '$bookmarks_file' if needed..." >&2
-      if ! append-once "$bookmarks_file" "$bookmark_str"; then
-        printf '%s\n' "$0: ERROR: Could not add '$bookmark_str' bookmark to '$bookmarks_file'!" >&2
-        exit 1
-      fi
+  case "${virt_mode}" in
+    oracle)
+      wanted_bookmark_str="${root_bookmark_str}"
       ;;
-    *)
-      printf '%s\n' "$0: INFO: Removing '$bookmark_str' bookmark from '$bookmarks_file' if needed..." >&2
-      if grep --quiet -- "^$bookmark_str" "$bookmarks_file"; then
-        if ! grep --invert-match -- "^$bookmark_str" "$bookmarks_file" | sponge "$bookmarks_file"; then
-          printf '%s\n' "$0: ERROR: Could not remove '$bookmark_str' bookmark from '$bookmarks_file'!" >&2
-          exit 1
-        fi
-        printf '%s\n' "$0: INFO: '$bookmark_str' removed from '$bookmarks_file'." >&2
-      else
-        printf '%s\n' "$0: INFO: '$bookmark_str' did not exist in '$bookmarks_file', ok." >&2
+    kvm|qemu)
+      if ! mountpoint --quiet "${shared_dir}"; then
+        wanted_bookmark_str="${root_bookmark_str}"
+      elif [ -d "${account_dir}" ] && [ -O "${account_dir}" ]; then
+        wanted_bookmark_str="${account_bookmark_str}"
       fi
+      ## Otherwise mount-shared could not set up a directory for this account.
       ;;
   esac
+
+  for bookmark_str in "${account_bookmark_str}" "${root_bookmark_str}"; do
+    if [ "${bookmark_str}" != "${wanted_bookmark_str}" ]; then
+      remove_bookmark_line "${bookmarks_file}" "${bookmark_str}"
+    fi
+  done
+
+  if [ -n "${wanted_bookmark_str}" ]; then
+    printf '%s\n' "${0}: INFO: Adding '${wanted_bookmark_str}' bookmark to '${bookmarks_file}' if needed..." >&2
+    if ! append-once "${bookmarks_file}" "${wanted_bookmark_str}"; then
+      printf '%s\n' "${0}: ERROR: Could not add '${wanted_bookmark_str}' bookmark to '${bookmarks_file}'!" >&2
+      exit 1
+    fi
+  fi
 }
 
 config_mnt_shared_bookmark
 
-printf "%s\n" "$0: INFO: END" >&2
+printf '%s\n' "${0}: INFO: END" >&2

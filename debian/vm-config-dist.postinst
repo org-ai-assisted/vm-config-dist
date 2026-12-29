@@ -31,7 +31,7 @@ power_savings_disable_in_vms() {
       return 0
    fi
 
-   if ischroot --default-false ; then
+   if in-chroot-check ; then
       return 0
    fi
 
@@ -102,8 +102,11 @@ esac
 true "INFO: debhelper beginning here."
 
 ## debhelper-generated snippets reference unset positional args.
+## config-package-dev snippets pipe into 'grep -q', which 'pipefail' breaks.
 set +o nounset
+set +o pipefail
 #DEBHELPER#
+set -o pipefail
 set -o nounset
 
 true "INFO: Done with debhelper."

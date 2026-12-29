@@ -58,6 +58,8 @@ find_latest_installed_kernel() {
     current_kver="${kernel_item##*/vmlinuz-}"
     [[ "${current_kver}" == [0-9]* ]] || continue
     ## Need kernel modules and headers for a particular kernel to be useful.
+    ## No need to check architecture, only kernels for one arch will be
+    ## installed at once.
     [ -d "/usr/lib/modules/${current_kver}/build" ] || continue
     if [ -z "${newest_kver}" ] || dpkg --compare-versions "${current_kver}" gt "${newest_kver}"; then
       newest_kver="${current_kver}"
@@ -98,7 +100,7 @@ else
    exit 0
 fi
 
-if ischroot --default-false ; then
+if in-chroot-check ; then
    printf '%s\n' "$0 INFO: chroot detected."
    ## /opt/VBoxGuestAdditions-6.1.18/init/vboxadd uses:
    # test -z "${TARGET_VER}" && TARGET_VER=`uname -r`
@@ -141,19 +143,22 @@ else
    exit 0
 fi
 
-safe-rm -r -f -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-iso
-safe-rm -r -f -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself
+vbox_ga_extracted_iso_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-iso"
+vbox_ga_extracted_makeself_dir="/var/lib/vm-config-dist/vbox-guest-additions-extracted-makeself"
 
-mkdir -p -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-iso
+safe-rm -r -f -- "${vbox_ga_extracted_iso_dir}"
+safe-rm -r -f -- "${vbox_ga_extracted_makeself_dir}"
 
-pushd -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-iso >/dev/null
+mkdir -p -- "${vbox_ga_extracted_iso_dir}"
 
-printf '%s\n' "$0 INFO: Extracting file '/usr/share/virtualbox/VBoxGuestAdditions.iso' (from package 'virtualbox-guest-additions-iso') to folder '/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso' now..."
-7z x -o/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso /usr/share/virtualbox/VBoxGuestAdditions.iso >/dev/null
+pushd -- "${vbox_ga_extracted_iso_dir}" >/dev/null
+
+printf '%s\n' "$0 INFO: Extracting file '/usr/share/virtualbox/VBoxGuestAdditions.iso' (from package 'virtualbox-guest-additions-iso') to folder '${vbox_ga_extracted_iso_dir}' now..."
+7z x -o"${vbox_ga_extracted_iso_dir}" /usr/share/virtualbox/VBoxGuestAdditions.iso >/dev/null
 
 chmod +x -- VBoxLinuxAdditions.run
 
-printf '%s\n' "$0 INFO: Running '/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso/VBoxLinuxAdditions.run --check' now..."
+printf '%s\n' "$0 INFO: Running '${vbox_ga_extracted_iso_dir}/VBoxLinuxAdditions.run --check' now..."
 ./VBoxLinuxAdditions.run --check >/dev/null
 
 ## Could run VBoxLinuxAdditions.run directly but extracting it allows easier debugging in case of failure.
@@ -161,19 +166,19 @@ printf '%s\n' "$0 INFO: Running '/var/cache/vm-config-dist/vbox-guest-additions-
 
 ## Add new line because './VBoxLinuxAdditions.run --check' did not.
 printf '%s\n' ""
-printf '%s\n' "$0 INFO: Extracting file '/var/cache/vm-config-dist/vbox-guest-additions-extracted-iso/VBoxLinuxAdditions.run' to folder '/var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself' now..."
-./VBoxLinuxAdditions.run --noexec --keep --target /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself
+printf '%s\n' "$0 INFO: Extracting file '${vbox_ga_extracted_iso_dir}/VBoxLinuxAdditions.run' to folder '${vbox_ga_extracted_makeself_dir}' now..."
+./VBoxLinuxAdditions.run --noexec --keep --target "${vbox_ga_extracted_makeself_dir}"
 
 popd >/dev/null
 
-pushd -- /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself >/dev/null
+pushd -- "${vbox_ga_extracted_makeself_dir}" >/dev/null
 
 installer_exit_code=0
 
-printf '%s\n' "$0 INFO: Running '/var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself/install.sh force force' now..."
+printf '%s\n' "$0 INFO: Running '${vbox_ga_extracted_makeself_dir}/install.sh force force' now..."
 ./install.sh force force || { installer_exit_code=$? ; true; };
 
-printf '%s\n' "$0 INFO: /var/cache/vm-config-dist/vbox-guest-additions-extracted-makeself/install.sh exited with exit code '${installer_exit_code}'."
+printf '%s\n' "$0 INFO: ${vbox_ga_extracted_makeself_dir}/install.sh exited with exit code '${installer_exit_code}'."
 
 ## /etc/xdg/autostart/vboxclient.desktop is shipped by the VirtualBox Guest
 ## Additions installer and competes with our own
