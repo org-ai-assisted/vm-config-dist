@@ -31,7 +31,7 @@ power_savings_disable_in_vms() {
       return 0
    fi
 
-   if ischroot --default-false ; then
+   if systemd-detect-virt --chroot --quiet ; then
       return 0
    fi
 
