@@ -102,8 +102,11 @@ esac
 true "INFO: debhelper beginning here."
 
 ## debhelper-generated snippets reference unset positional args.
+## config-package-dev snippets pipe into 'grep -q', which 'pipefail' breaks.
 set +o nounset
+set +o pipefail
 #DEBHELPER#
+set -o pipefail
 set -o nounset
 
 true "INFO: Done with debhelper."
