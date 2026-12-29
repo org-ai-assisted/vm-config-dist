@@ -100,7 +100,7 @@ else
    exit 0
 fi
 
-if systemd-detect-virt --chroot --quiet ; then
+if in-chroot-check ; then
    printf '%s\n' "$0 INFO: chroot detected."
    ## /opt/VBoxGuestAdditions-6.1.18/init/vboxadd uses:
    # test -z "${TARGET_VER}" && TARGET_VER=`uname -r`
